@@ -1,35 +1,33 @@
+# Publishes the site when main changes, i.e. when Shai merges a PR. PRs get tests + build and publish nothing.
+# There used to be an auto-merge of every claude/* branch; it was removed 30/12/2026, so nothing goes live unapproved.
 name: Deploy to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-  workflow_run:
-    workflows: ["Auto-merge claude/* branches to main"]
-    types: [completed]
+  push: { branches: [main] }
+  pull_request:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-
       - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+        with: { node-version: '24', cache: npm }
+      - run: npm ci
+      - run: npm test
 
-      - run: npm install
-
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm }
+      - run: npm ci
       - name: Build
         run: npm run build
         env:
@@ -40,18 +38,46 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
+        with: { path: ./dist }
 
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./dist
+  # The site must never run ahead of rules it needs: this workflow cannot publish rules, so it says so loudly.
+  rules-notice:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Fail when access rules changed
+        run: |
+          if ! git diff --quiet "origin/${{ github.base_ref }}...HEAD" -- firestore.rules; then
+            echo "::error::firestore.rules changed. Merging publishes the site WITHOUT it. Publish the rules from the computer."
+            exit 1
+          fi
 
   deploy:
+    needs: [test, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: { group: pages, cancel-in-progress: false }
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: The live page must be this build
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for i in $(seq 1 18); do
+            curl -fsS "$URL?check=$i" -o live.html && grep -q "${GITHUB_SHA::7}" live.html && { echo "live = this build"; exit 0; }
+            sleep 10
+          done
+          echo "::error::the live page is not this build"; exit 1

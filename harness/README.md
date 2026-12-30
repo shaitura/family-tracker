@@ -24,9 +24,7 @@ node harness/verify.mjs && node harness/verify2.mjs && node harness/verify3.mjs
 
 Needs `playwright` (`npm i -D playwright`, or any checkout that has it). The
 drivers point at `/opt/pw-browsers/chromium` via `executablePath`; change that
-line if your Chromium lives elsewhere. Note `xlsx` installs only from
-cdn.sheetjs.com, so on a network that blocks it, install without the package and
-stub it in `node_modules` — the harness never touches the export paths.
+line if your Chromium lives elsewhere. `xlsx` installs from `vendor/`, so no outside site is needed.
 
 ## Expenses page (`pages.html`)
 
